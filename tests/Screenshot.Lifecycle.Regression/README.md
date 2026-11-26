@@ -4,7 +4,7 @@ Run with .NET 10, from this directory:
 
 ```sh
 dotnet build Screenshot.Lifecycle.Regression.csproj --disable-build-servers -m:1 -p:UseSharedCompilation=false
-dotnet bin/Debug/net10.0/Screenshot.Lifecycle.Regression.dll
+dotnet bin/Debug/net8.0/Screenshot.Lifecycle.Regression.dll
 ```
 
 This dependency-free console regression links the current production lifecycle, session,
