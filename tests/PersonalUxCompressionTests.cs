@@ -39,7 +39,7 @@ public sealed class ScreenshotCompressionTests : IDisposable
     [Fact]
     public void Exif_orientation_is_applied_before_encoding()
     {
-        using var bitmap = SKBitmap.Decode(CreateBmp());
+        using var bitmap = SKBitmap.Decode(File.ReadAllBytes(CreateBmp()));
         using var image = SKImage.FromBitmap(bitmap);
         using var jpeg = image.Encode(SKEncodedImageFormat.Jpeg, 100);
         var original = jpeg.ToArray();

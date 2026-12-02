@@ -17,6 +17,7 @@ public interface IScreenshotEnvironment
     string? ReadLaunchHelp(string executablePath);
     string? ReadConfiguredScreenshotHotkey(string executablePath);
     bool TrySendShortcut(string gesture, out string error);
+    bool TrySendShortcut(string gesture, CancellationToken token, out string error) => TrySendShortcut(gesture, out error);
     void UseKeyboardShortcuts(IKeyboardShortcutService? service);
     void WaitAfterResidentStart();
     bool IsProcessRunning(string processName);
@@ -90,7 +91,7 @@ public sealed class SystemScreenshotEnvironment : IScreenshotEnvironment
 
         try
         {
-            return Directory.EnumerateDirectories(directory);
+            return Directory.GetDirectories(directory);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -134,8 +135,11 @@ public sealed class SystemScreenshotEnvironment : IScreenshotEnvironment
         _keyboardShortcuts = service;
     }
 
-    public bool TrySendShortcut(string gesture, out string error)
+    public bool TrySendShortcut(string gesture, out string error) => TrySendShortcut(gesture, CancellationToken.None, out error);
+
+    public bool TrySendShortcut(string gesture, CancellationToken token, out string error)
     {
+        token.ThrowIfCancellationRequested();
         if (Platform == ScreenshotPlatform.Windows)
         {
             return ScreenshotWindowsShortcut.TrySend(gesture, out error);
@@ -149,7 +153,7 @@ public sealed class SystemScreenshotEnvironment : IScreenshotEnvironment
             return false;
         }
 
-        var result = _keyboardShortcuts.SendAsync(gesture, CancellationToken.None).GetAwaiter().GetResult();
+        var result = _keyboardShortcuts.SendAsync(gesture, token).GetAwaiter().GetResult();
         error = result.Success ? "" : result.Message;
         return result.Success;
     }
@@ -169,7 +173,9 @@ public sealed class SystemScreenshotEnvironment : IScreenshotEnvironment
 
         try
         {
-            return System.Diagnostics.Process.GetProcessesByName(processName).Length > 0;
+            var matches = System.Diagnostics.Process.GetProcessesByName(processName);
+            foreach (var process in matches) process.Dispose();
+            return matches.Length > 0;
         }
         catch (InvalidOperationException)
         {
@@ -232,7 +238,7 @@ public sealed class SystemScreenshotEnvironment : IScreenshotEnvironment
             start.ArgumentList.Add(argument);
         }
 
-        var process = System.Diagnostics.Process.Start(start)
+        using var process = System.Diagnostics.Process.Start(start)
             ?? throw new InvalidOperationException($"Could not start '{executablePath}'.");
         return process.Id;
     }

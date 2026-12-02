@@ -6,8 +6,60 @@ using MyPowerTools.Abstractions;
 using MyPowerTools.Platform.Abstractions;
 using Screenshot.MyPowerTools;
 
+if (args is ["--pipe-holder"])
+{
+    await Task.Delay(TimeSpan.FromSeconds(5));
+    return 0;
+}
+if (args is ["--inherited-output"])
+{
+    var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+    {
+        UseShellExecute = false,
+        CreateNoWindow = true
+    };
+    if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet")
+        start.ArgumentList.Add(typeof(InstallFixture).Assembly.Location);
+    start.ArgumentList.Add("--pipe-holder");
+    using var holder = System.Diagnostics.Process.Start(start);
+    return 0;
+}
+
 var cases = new (string Name, Func<Task> Run)[]
 {
+    ("installer deadline includes inherited output after parent exit", () =>
+    {
+        var arguments = new List<string>();
+        if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet")
+            arguments.Add(typeof(InstallFixture).Assembly.Location);
+        arguments.Add("--inherited-output");
+        try { ScreenshotSnowShotInstaller.Run(Environment.ProcessPath!, arguments, TimeSpan.FromSeconds(1)); }
+        catch (TimeoutException) { return Task.CompletedTask; }
+        throw new Exception("Inherited output bypassed the installer deadline");
+    }),
+    ("cancelled shortcut releases capture and allows the next send", async () =>
+    {
+        await using var fixture = new InstallFixture();
+        await fixture.BeginAsync();
+        await fixture.CompleteAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Environment.Send = token =>
+        {
+            entered.SetResult();
+            token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5));
+            token.ThrowIfCancellationRequested();
+            return false;
+        };
+        using var stop = new CancellationTokenSource();
+        var session = new ScreenshotSession(fixture.Environment);
+        var first = session.CaptureAsync(null, "auto", stop.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        stop.Cancel();
+        try { await first; throw new Exception("Capture ignored cancellation"); }
+        catch (OperationCanceledException) { }
+        fixture.Environment.Send = _ => true;
+        Equal(true, (await session.CaptureAsync(null, "auto", default)).Success);
+    }),
     ("active install starts resident", async () =>
     {
         await using var fixture = new InstallFixture();
@@ -211,6 +263,12 @@ sealed class FakeEnvironment(string root) : IScreenshotEnvironment
     public string? ReadLaunchHelp(string executablePath) => null;
     public string? ReadConfiguredScreenshotHotkey(string executablePath) => "Alt+A";
     public bool TrySendShortcut(string gesture, out string error) => throw new InvalidOperationException("Input injection is forbidden in this test.");
+    public Func<CancellationToken, bool>? Send { get; set; }
+    public bool TrySendShortcut(string gesture, CancellationToken token, out string error)
+    {
+        error = "";
+        return Send?.Invoke(token) ?? TrySendShortcut(gesture, out error);
+    }
     public void UseKeyboardShortcuts(IKeyboardShortcutService? service) { }
     public void WaitAfterResidentStart() { }
     public bool IsProcessRunning(string processName) => Running;

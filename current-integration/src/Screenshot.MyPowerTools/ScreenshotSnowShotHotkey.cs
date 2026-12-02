@@ -18,7 +18,9 @@ public static class ScreenshotSnowShotHotkey
         try
         {
             using var document = JsonDocument.Parse(json);
-            if (!document.RootElement.TryGetProperty("global_shortcuts", out var shortcuts) ||
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("global_shortcuts", out var shortcuts) ||
+                shortcuts.ValueKind != JsonValueKind.Object ||
                 !shortcuts.TryGetProperty("screenshot", out var screenshot) ||
                 screenshot.ValueKind != JsonValueKind.Array)
             {

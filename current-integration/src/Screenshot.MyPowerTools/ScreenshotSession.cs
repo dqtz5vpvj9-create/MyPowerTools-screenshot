@@ -57,7 +57,11 @@ public sealed class ScreenshotSession
     }
 
     public ScreenshotActionResult Capture(string? executableOverride, string backendId = "auto")
+        => CaptureAsync(executableOverride, backendId, CancellationToken.None).GetAwaiter().GetResult();
+
+    public async Task<ScreenshotActionResult> CaptureAsync(string? executableOverride, string backendId, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         ScreenshotBackend backend;
         bool wasAlreadyRunning;
         lock (_gate)
@@ -90,10 +94,10 @@ public sealed class ScreenshotSession
             }
         }
 
-        return TriggerSnowShotCapture(backend, wasAlreadyRunning);
+        return await TriggerSnowShotCaptureAsync(backend, wasAlreadyRunning, token).ConfigureAwait(false);
     }
 
-    private ScreenshotActionResult TriggerSnowShotCapture(ScreenshotBackend backend, bool wasAlreadyRunning)
+    private async Task<ScreenshotActionResult> TriggerSnowShotCaptureAsync(ScreenshotBackend backend, bool wasAlreadyRunning, CancellationToken token)
     {
         if (backend.ExecutablePath is null)
         {
@@ -117,42 +121,36 @@ public sealed class ScreenshotSession
 
         if (!wasAlreadyRunning)
         {
-            _environment.WaitAfterResidentStart();
+            await Task.Run(_environment.WaitAfterResidentStart, token).ConfigureAwait(false);
         }
 
         // SendInput must not run on a thread that owns a WH_KEYBOARD_LL / UI pump in this
         // process (Input Monitor shares the Runner). Always inject from a worker thread.
-        Task<(bool Sent, string Error)> send;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        bool sent;
+        string error;
+        var sendToken = deadline.Token;
         try
         {
-            send = Task.Run(() =>
+            (sent, error) = await Task.Run(() =>
             {
-                var ok = _environment.TrySendShortcut(hotkey, out var sendError);
-                return (ok, sendError ?? "");
-            });
-            if (!send.Wait(TimeSpan.FromSeconds(3)))
-            {
-                lock (_gate)
-                {
-                    return new ScreenshotActionResult(
-                        false,
-                        $"发送 Snow Shot 截图快捷键 {hotkey} 超时。",
-                        CreateInspection(backend));
-                }
-            }
+                sendToken.ThrowIfCancellationRequested();
+                var ok = _environment.TrySendShortcut(hotkey, sendToken, out var detail);
+                return (ok, detail ?? "");
+            }, sendToken).WaitAsync(sendToken).ConfigureAwait(false);
         }
-        catch (AggregateException aggregate) when (aggregate.InnerException is not null)
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            lock (_gate)
-            {
-                return new ScreenshotActionResult(
-                    false,
-                    $"无法发送 Snow Shot 截图快捷键 {hotkey}：{aggregate.InnerException.Message}",
-                    CreateInspection(backend));
-            }
+            sent = false;
+            error = $"发送 Snow Shot 截图快捷键 {hotkey} 超时。";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            sent = false;
+            error = $"无法发送 Snow Shot 截图快捷键 {hotkey}：{ex.Message}";
         }
 
-        var (sent, error) = send.Result;
         if (!sent)
         {
             lock (_gate)

@@ -111,7 +111,7 @@ public sealed class ScreenshotModule : IMptModule, IMptModuleLifecycle
         return ValueTask.FromResult(commands);
     }
 
-    public ValueTask<CommandExecutionResult> ExecuteCommandAsync(CommandRequest request, CancellationToken cancellationToken)
+    public async ValueTask<CommandExecutionResult> ExecuteCommandAsync(CommandRequest request, CancellationToken cancellationToken)
     {
         try
         {
@@ -120,7 +120,7 @@ public sealed class ScreenshotModule : IMptModule, IMptModuleLifecycle
             {
                 "screenshot.status" => Succeeded(request, Serialize(Inspect())),
                 "screenshot.install" => FromAction(request, Install()),
-                "screenshot.capture" => FromAction(request, _session.Capture(ExecutableOverride(), BackendId())),
+                "screenshot.capture" => FromAction(request, await _session.CaptureAsync(ExecutableOverride(), BackendId(), cancellationToken).ConfigureAwait(false)),
                 "screenshot.open" => FromAction(request, _session.Open(ExecutableOverride(), BackendId())),
                 _ => Failed(request, MptErrorCodes.NotFound, $"Unknown command '{request.CommandId}'.")
             };
@@ -129,7 +129,7 @@ public sealed class ScreenshotModule : IMptModule, IMptModuleLifecycle
                 Publish(request.CommandId, result.Output);
             }
 
-            return ValueTask.FromResult(result);
+            return result;
         }
         catch (OperationCanceledException)
         {
@@ -137,7 +137,7 @@ public sealed class ScreenshotModule : IMptModule, IMptModuleLifecycle
         }
         catch (Exception exception)
         {
-            return ValueTask.FromResult(Failed(request, MptErrorCodes.RuntimeUnavailable, exception.Message));
+            return Failed(request, MptErrorCodes.RuntimeUnavailable, exception.Message);
         }
     }
 

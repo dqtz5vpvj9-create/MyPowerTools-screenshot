@@ -5,6 +5,14 @@ internal static class BackendRegression
 {
     public static IEnumerable<(string Name, Func<Task> Run)> Cases =>
     [
+        ("malformed hotkey settings allow the next candidate configuration", () =>
+        {
+            foreach (var text in new[] { "[]", "null", "{\"global_shortcuts\":false}" })
+                Check(ScreenshotSnowShotHotkey.ReadFromConfigJson(text) is null, "malformed config blocked discovery");
+            Check(ScreenshotSnowShotHotkey.ReadFromConfigJson("{\"global_shortcuts\":{\"screenshot\":[\"Alt+A\"]}}") == "Alt+A",
+                "valid config unreadable");
+            return Task.CompletedTask;
+        }),
         ("kuaika: discovery is explicit and capture uses gui", () =>
         {
             var environment = new EnvironmentStub();

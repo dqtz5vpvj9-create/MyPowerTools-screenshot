@@ -416,7 +416,7 @@ public sealed class ScreenshotSnowShotInstaller
         }
     }
 
-    private static string Run(string fileName, IReadOnlyList<string> arguments)
+    internal static string Run(string fileName, IReadOnlyList<string> arguments, TimeSpan? timeout = null)
     {
         var start = new ProcessStartInfo(fileName)
         {
@@ -433,12 +433,19 @@ public sealed class ScreenshotSnowShotInstaller
 
         using var process = Process.Start(start) ?? throw new InvalidOperationException($"无法启动 {fileName}。");
         process.StandardInput.Close();
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(ToolTimeout))
+        using var deadline = new CancellationTokenSource(timeout ?? ToolTimeout);
+        var output = process.StandardOutput.ReadToEndAsync(deadline.Token);
+        var error = process.StandardError.ReadToEndAsync(deadline.Token);
+        try
         {
-            process.Kill(entireProcessTree: true);
-            throw new InvalidOperationException($"{Path.GetFileName(fileName)} 超时。");
+            Task.WhenAll(output, error, process.WaitForExitAsync(deadline.Token))
+                .WaitAsync(deadline.Token).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { } // The parent already exited.
+            throw new TimeoutException($"{Path.GetFileName(fileName)} 超时。");
         }
 
         if (process.ExitCode != 0)
